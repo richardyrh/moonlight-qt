@@ -517,6 +517,36 @@ void testUsbWorkerRouting() {
 #endif
 
 #ifdef __APPLE__
+void testPendingUsbControllers() {
+    DualSenseHaptics::PendingUsbControllers queue;
+    const auto missing = [](Uint32) { return false; };
+    const auto ready = [](Uint32 location) { return location == 42; };
+    const int first = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 2, 0);
+    const int second = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 2, 0);
+    require(first >= 0 && second > first, "virtual USB controllers");
+    const auto a = SDL_JoystickGetDeviceInstanceID(first);
+    const auto b = SDL_JoystickGetDeviceInstanceID(second);
+    queue.enqueue(a, 21, 100);
+    queue.enqueue(b, 42, 100);
+    require(queue.defer(second), "duplicate arrival stays pending");
+    require(queue.waitTimeout() == 10, "wake event loop for USB discovery");
+    require(queue.takeReady(100, missing) == -1, "audio still absent");
+    require(queue.takeReady(101, ready) == -1, "busy input does not force another probe");
+    queue.cancel(a);
+    require(SDL_JoystickDetachVirtual(first) == 0, "remove first device");
+    require(queue.takeReady(110, ready) == first, "resolve shifted device index by instance");
+    require(queue.waitTimeout() == 1000, "cancellation and completion drain pending arrivals");
+
+    queue.enqueue(b, 42, 200);
+    require(queue.takeReady(3190, missing) == -1, "still pending before timeout");
+    require(queue.takeReady(3200, missing) == first, "fall back to ordinary input at timeout");
+    require(queue.takeReady(3210, ready) == -1, "no second arrival after timeout");
+    queue.enqueue(b, 42, 3300);
+    require(SDL_JoystickDetachVirtual(first) == 0, "remove remaining device");
+    require(queue.takeReady(3310, ready) == -1 && queue.waitTimeout() == 1000,
+            "discard removed controller even before its removal event");
+}
+
 void testCoreAudioRing() {
     CoreAudioPlayback playback;
     constexpr size_t capacity = CoreAudioPlayback::ringFrames;
@@ -678,6 +708,7 @@ int main(int argc, char** argv) {
         testUsbWorkerRouting();
 #endif
 #ifdef __APPLE__
+        testPendingUsbControllers();
         testCoreAudioRing();
 #endif
         testSpeakerWireAndNegotiation();

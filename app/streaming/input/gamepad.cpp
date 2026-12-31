@@ -615,8 +615,28 @@ void SdlInputHandler::initializeControllers()
     }
 }
 
-void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event)
+#if defined(__APPLE__) && SDL_VERSION_ATLEAST(2, 24, 0)
+int SdlInputHandler::pollPendingControllers()
 {
+    const int index = m_PendingUsb.takeReady(SDL_GetTicks64(), DualSenseHaptics::usbOutputReady);
+    if (index >= 0) {
+        SDL_ControllerDeviceEvent event {};
+        event.type = SDL_CONTROLLERDEVICEADDED;
+        event.which = index;
+        handleControllerDeviceEvent(&event, true);
+    }
+    return m_PendingUsb.waitTimeout();
+}
+#endif
+
+void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event, bool retry)
+{
+#if defined(__APPLE__) && SDL_VERSION_ATLEAST(2, 24, 0)
+    if (event->type == SDL_CONTROLLERDEVICEADDED && !retry && m_PendingUsb.defer(event->which)) return;
+    if (event->type == SDL_CONTROLLERDEVICEREMOVED) m_PendingUsb.cancel(event->which);
+#else
+    Q_UNUSED(retry);
+#endif
     GamepadState* state;
 
 #if HAVE_STEAM_CONTROLLER_DRIVER

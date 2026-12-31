@@ -2581,7 +2581,12 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, 1000)) {
+#if defined(__APPLE__) && SDL_VERSION_ATLEAST(2, 24, 0)
+        const int eventTimeout = m_InputHandler->pollPendingControllers();
+#else
+        constexpr int eventTimeout = 1000;
+#endif
+        if (!SDL_WaitEventTimeout(&event, eventTimeout)) {
             presence.runCallbacks();
             continue;
         }
