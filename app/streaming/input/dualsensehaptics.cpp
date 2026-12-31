@@ -1088,15 +1088,7 @@ bool enableSpeaker(SDL_GameController* controller) {
 std::shared_ptr<Backend> openCoreAudioUsb(SDL_GameController* controller, const char* path) {
     uint32_t location = 0;
     if (!usbLocation(path, location)) return nullptr;
-    // After a hotplug, the audio device appears about 1.6 seconds after the gamepad.
-    // Wait here, although this pauses input, because the host reads capabilities
-    // only from the first controller arrival.
-    const auto deadline = Clock::now() + std::chrono::seconds(3);
-    AudioObjectID device = findUsbOutput(location);
-    while (device == kAudioObjectUnknown && Clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        device = findUsbOutput(location);
-    }
+    const AudioObjectID device = findUsbOutput(location);
     if (device == kAudioObjectUnknown) return nullptr;
 
     auto playback = std::make_shared<CoreAudioPlayback>();
@@ -1126,6 +1118,59 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
 }
 #endif
 }
+
+#ifdef __APPLE__
+bool DualSenseHaptics::usbOutputReady(Uint32 location) {
+    return findUsbOutput(location) != kAudioObjectUnknown;
+}
+
+bool DualSenseHaptics::PendingUsbControllers::defer(int index) {
+    const auto id = SDL_JoystickGetDeviceInstanceID(index);
+    if (id < 0) return false;
+    for (const auto& entry : pending)
+        if (entry.id == id) return true;
+
+    const auto guid = SDL_JoystickGetDeviceGUID(index);
+    const auto product = SDL_JoystickGetDeviceProduct(index);
+    if ((guid.data[0] | guid.data[1] << 8) != 0x0003 ||
+        SDL_JoystickGetDeviceVendor(index) != 0x054c ||
+        (product != 0x0ce6 && product != 0x0df2)) return false;
+
+    const char* path = SDL_GameControllerPathForIndex(index);
+    Uint32 location;
+    if (!path || !usbLocation(path, location) || usbOutputReady(location)) return false;
+    enqueue(id, location, SDL_GetTicks64());
+    return true;
+}
+
+void DualSenseHaptics::PendingUsbControllers::enqueue(SDL_JoystickID id, Uint32 location, Uint64 now) {
+    pending.push_back({id, location, now + 3000});
+}
+
+void DualSenseHaptics::PendingUsbControllers::cancel(SDL_JoystickID id) {
+    pending.erase(std::remove_if(pending.begin(), pending.end(),
+                                [id](const Pending& entry) { return entry.id == id; }),
+                  pending.end());
+}
+
+int DualSenseHaptics::PendingUsbControllers::takeReady(Uint64 now, bool (*ready)(Uint32)) {
+    if (pending.empty() || now < nextProbe) return -1;
+    nextProbe = now + 10;
+    for (auto it = pending.begin(); it != pending.end();) {
+        if (now < it->deadline && !ready(it->location)) {
+            ++it;
+            continue;
+        }
+        // Device indices can change when another joystick is unplugged.
+        const auto id = it->id;
+        it = pending.erase(it);
+        const int count = SDL_NumJoysticks();
+        for (int i = 0; i < count; ++i)
+            if (SDL_JoystickGetDeviceInstanceID(i) == id) return i;
+    }
+    return -1;
+}
+#endif
 
 bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
     if (slot >= registry.size()) return false;

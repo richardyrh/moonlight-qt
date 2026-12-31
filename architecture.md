@@ -2303,8 +2303,10 @@ four-channel PCM in exclusive mode when the shared mix is stereo. Linux matches
 the SDL HID or input path to a raw ALSA PCM on the same USB parent. macOS matches
 the HID location ID to the location in the CoreAudio device UID and requires that
 device's native four-channel 48 kHz float format. The worker fills a 20 ms
-lock-free ring, and the CoreAudio I/O thread drains it. After a hotplug, attach
-waits up to 3 seconds for the audio device, and input pauses during this wait.
+lock-free ring, and the CoreAudio I/O thread drains it. When USB audio appears after the gamepad, the SDL
+loop retries discovery at 10 ms intervals without sleeping in the attach path.
+Only the new controller waits for audio. After 3 seconds it joins even if the
+endpoint is missing. Removal cancels the pending arrival by SDL instance ID.
 Attach also selects the internal speaker, which the controller leaves off for USB
 audio on macOS. USB playback
 writes 48 kHz audio with speaker samples in channels 1/2 and actuator samples in

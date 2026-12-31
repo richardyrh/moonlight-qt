@@ -5,6 +5,7 @@
 
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
+#include "dualsensehaptics.h"
 #include "steamcontroller/steamcontrollersdl.h"
 
 #include <memory>
@@ -87,7 +88,10 @@ public:
 
     void initializeControllers();
 
-    void handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event);
+    void handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event, bool retry = false);
+#if defined(__APPLE__) && SDL_VERSION_ATLEAST(2, 24, 0)
+    int pollPendingControllers();
+#endif
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
     void handleControllerSensorEvent(SDL_ControllerSensorEvent* event);
@@ -221,6 +225,9 @@ private:
     bool m_PointerRegionLockToggledByUser;
 
     int m_GamepadMask;
+#if defined(__APPLE__) && SDL_VERSION_ATLEAST(2, 24, 0)
+    DualSenseHaptics::PendingUsbControllers m_PendingUsb;
+#endif
     GamepadState m_GamepadState[MAX_GAMEPADS];
     QSet<short> m_KeysDown;
     bool m_FakeMouseCaptureActive;
